@@ -1,4 +1,5 @@
 import random
+import re
 import time
 import unicodedata
 
@@ -555,13 +556,50 @@ PALABRAS_CRISIS = [
     "dejar de existir"
 ]
 
-PALABRAS_INSULTO = [
-    "idiota", "estupid", "imbecil", "pelotud",
-    "hijo de puta", "hija de puta",
-    "andate a la mierda", "te odio", "inutil",
-    "forro", "boludo de mierda", "tarad",
-    "morite", "ojala te mueras"
+# Insultos fuertes: se bloquean siempre. Son expresiones regulares y se
+# buscan como palabras completas (así "computo" o "disputa" no se bloquean).
+# Se comparan sobre texto sin tildes, sin letras repetidas y con símbolos
+# tipo 0, 1, 3, 4, @ y $ convertidos en letras. El * vale como vocal.
+INSULTOS_FUERTES = [
+    r"hij[oa] de (re )?(mil )?put[aoe*]",
+    r"hijueput[aoe*]",
+    r"hdp",
+    r"put[aoe*]+s?",
+    r"mogolic[oa]s?",
+    r"mongolic[oa]s?",
+    r"retardad[oa]s?",
+    r"subnormal(es)?",
+    r"concha de tu",
+    r"ctm",
+    r"culiad[oa]s?",
+    r"culiao",
+    r"te odio",
+    r"morite",
+    r"matate",
+    r"ojala te mueras",
+    r"(andate|vete) a la mierda",
+    r"boludo de mierda",
 ]
+
+# Insultos que a veces la gente se dice a sí misma ("me siento un inútil").
+# Solo se bloquean si el mensaje parece dirigido a la otra persona.
+INSULTOS_DIRIGIDOS = [
+    r"idiotas?",
+    r"estupid[oa]s?",
+    r"imbecil(es)?",
+    r"inutil(es)?",
+    r"tarad[oa]s?",
+    r"gil(es|a|as)?",
+    r"forr[oa]s?",
+    r"pelotud[oa]s?",
+    r"basura",
+    r"asquer[oa]s[oa]s?",
+    r"cretin[oa]s?",
+]
+
+MARCADORES_DIRIGIDO = (
+    r"(sos|eres|vos|usted|ustedes|calla?te|andate|cerra la boca)"
+)
 
 
 def normalizar(texto):
@@ -575,15 +613,50 @@ def normalizar(texto):
     )
 
 
+def simplificar(texto):
+    """Deshace trucos comunes: m0golic0, gi1, puuuto, @ por a."""
+
+    cambios = str.maketrans({
+        "0": "o", "1": "i", "3": "e", "4": "a",
+        "5": "s", "7": "t", "@": "a", "$": "s"
+    })
+
+    texto = texto.translate(cambios)
+
+    # "puuuto" -> "puto" (3 o más letras iguales)
+    texto = re.sub(r"(.)\1{2,}", r"\1", texto)
+
+    # "putoo" -> "puto" (repetidas al final de la palabra)
+    return re.sub(r"(.)\1+(?![a-z0-9*])", r"\1", texto)
+
+
+def _hay(patrones, texto):
+    """True si alguna expresión aparece como palabra completa."""
+
+    union = "|".join(patrones)
+
+    return re.search(
+        r"(?<![a-z])(?:" + union + r")(?![a-z])",
+        texto
+    ) is not None
+
+
 def moderar(texto):
-    """Filtro inicial por palabras clave."""
+    """Filtro inicial por palabras clave: ok, insulto o crisis."""
 
-    texto_normalizado = normalizar(texto)
+    normal = normalizar(texto)
 
-    if any(p in texto_normalizado for p in PALABRAS_CRISIS):
+    if any(p in normal for p in PALABRAS_CRISIS):
         return "crisis"
 
-    if any(p in texto_normalizado for p in PALABRAS_INSULTO):
+    simple = simplificar(normal)
+
+    if _hay(INSULTOS_FUERTES, simple):
+        return "insulto"
+
+    if _hay(INSULTOS_DIRIGIDOS, simple) and _hay(
+        [MARCADORES_DIRIGIDO], simple
+    ):
         return "insulto"
 
     return "ok"
